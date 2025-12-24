@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>幸运大轮盘</title>
+    <style>
+        body {
+            font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #fafafa;
+            overflow: hidden;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+            font-size: 28px;
+        }
+
+        /* --- 转盘容器 --- */
+        .wheel-wrapper {
+            position: relative;
+            width: 320px;
+            height: 320px;
+            margin-bottom: 20px;
+        }
+
+        /* 
+           1. 饼图背景 
+           我们设定红色区域在 120deg ~ 160deg (右下角, 约4点钟方向)
+           这样 140deg 就是红色区域的正中心
+        */
+        .chart {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background: conic-gradient(
+                #6cc070 0deg 120deg,    /* 绿 */
+                #ff4d4d 120deg 160deg,  /* 红 (不写) */
+                #6cc070 160deg 360deg   /* 绿 */
+            );
+            box-shadow: 0 8px 20px rgba(0,0,0,0.15);
+            position: relative;
+        }
+
+        /* --- 文字标签 --- */
+        .label {
+            position: absolute;
+            font-weight: 900;
+            color: #fff;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.2);
+            pointer-events: none;
+            z-index: 1;
+        }
+        
+        .label-write {
+            font-size: 28px;
+            top: 35%;
+            left: 35%;
+        }
+
+        .label-not-write {
+            font-size: 18px;
+            /* 根据红色区域位置定位 */
+            top: 72%;
+            left: 72%;
+            transform: rotate(40deg);
+        }
+
+        /* --- 指针系统 (核心逻辑) --- */
+        
+        /* 
+           Pointer Box: 
+           它是旋转的轴心容器。
+           状态1 (默认): 位于圆盘中心 (50%, 50%)
+           状态2 (旋转中): 位于红色区域内的某一点 (计算得出)
+        */
+        .pointer-box {
+            position: absolute;
+            width: 0;
+            height: 0;
+            z-index: 10;
+            /* 初始位置：圆心 */
+            top: 50%;
+            left: 50%;
+            
+            /* 
+               初始角度：140度。
+               这让指针正好指向红色区域的中心 (120~160的中间)。
+            */
+            transform: rotate(45deg);
+        }
+
+        /* 指针本体 */
+        .pointer-body {
+            position: absolute;
+            background-color: #333;
+            height: 8px;
+            width: 120px; /* 指针长度 R = 120 */
+            border-radius: 4px;
+            
+            /* 
+               初始状态：
+               轴心(transform-origin)在左侧(0, 50%)。
+               left: 0。
+               这意味着它从 Box 中心向外延伸。
+            */
+            top: -4px;
+            left: 0;
+            transform-origin: 0% 50%;
+        }
+
+        /* 箭头头部 */
+        .pointer-body::after {
+            content: '';
+            position: absolute;
+            right: -14px;
+            top: -11px;
+            border-width: 15px 0 15px 30px;
+            border-style: solid;
+            border-color: transparent transparent transparent #333;
+        }
+
+        /* 中心装饰圆点 */
+        .center-dot {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 20px;
+            background: #333;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 20;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+        }
+
+        /* --- 动画状态类 --- */
+
+        /* 
+           状态：RIGGED (作弊模式) 
+           这是点击开始后施加的类。
+        */
+        .pointer-box.rigged {
+            /* 
+               [坐标计算]
+               半径 R = 120px
+               角度 A = 140度 (CSS角度，0是12点，顺时针)
+               
+               X偏移 = sin(140) * 120 ≈ 0.642 * 120 ≈ 77px
+               Y偏移 = -cos(140) * 120 ≈ -(-0.766) * 120 ≈ 92px
+               
+               基准中心: 160px (320/2)
+               Target Left = 160 + 77 = 237px -> 237/320 ≈ 74.06%
+               Target Top  = 160 + 92 = 252px -> 252/320 ≈ 78.75%
+            */
+            left: 74.06%;
+            top: 78.75%;
+
+            /* 施加无限旋转动画 */
+            animation: crazySpin 0.6s linear infinite;
+        }
+
+        /* 
+           当 Box 移动到尖端时，指针必须反向移动，
+           以此保证视觉上"无缝"衔接。
+        */
+        .pointer-box.rigged .pointer-body {
+            /* 指针向左回缩一个身位 */
+            left: -120px; 
+            /* 旋转轴切换到右侧 (尖端) */
+            transform-origin: 100% 50%;
+        }
+
+        /* 
+           动画关键帧 
+           从当前的 140度 开始转，转一圈回到 500度 (140+360)
+           这样开始的一瞬间是连贯的。
+        */
+        @keyframes crazySpin {
+            from { transform: rotate(45deg); }
+            to { transform: rotate(405deg); }
+        }
+
+        /* --- 暂停状态 --- */
+        .pointer-box.paused {
+            /* 冻结动画在当前帧 */
+            animation-play-state: paused;
+        }
+
+        /* --- 按钮和结果 --- */
+        .controls {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        button {
+            padding: 12px 35px;
+            font-size: 18px;
+            cursor: pointer;
+            border: none;
+            border-radius: 50px;
+            color: white;
+            font-weight: bold;
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        .btn-start {
+            background: linear-gradient(135deg, #6cc070, #5aad5e);
+            box-shadow: 0 4px 10px rgba(108, 192, 112, 0.4);
+        }
+        .btn-start:active { transform: scale(0.95); }
+
+        .btn-stop {
+            background: linear-gradient(135deg, #ff4d4d, #e04343);
+            box-shadow: 0 4px 10px rgba(255, 77, 77, 0.4);
+        }
+        .btn-stop:active { transform: scale(0.95); }
+
+        .result-area {
+            height: 60px; /* 占位防止跳动 */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .result-text {
+            font-size: 40px;
+            color: #ff4d4d;
+            font-weight: 900;
+            opacity: 0;
+            transform: scale(0.5);
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        
+        .result-text.show {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+    </style>
+</head>
+<body>
+
+    <h1>今天写不写论文？</h1>
+
+    <div class="wheel-wrapper">
+        <div class="chart"></div>
+        <div class="center-dot"></div>
+        
+        <div class="label label-write">写！</div>
+        <div class="label label-not-write">不写</div>
+
+        <!-- 指针容器 -->
+        <div class="pointer-box" id="pointerBox">
+            <div class="pointer-body"></div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button class="btn-start" onclick="startSpin()">开始</button>
+        <button class="btn-stop" onclick="stopSpin()">停止</button>
+    </div>
+
+    <div class="result-area">
+        <div class="result-text" id="resultText">不写！</div>
+    </div>
+
+    <script>
+        const pointerBox = document.getElementById('pointerBox');
+        const resultText = document.getElementById('resultText');
+        let isSpinning = false;
+        let isFinished = false;
+
+        function startSpin() {
+            if (isSpinning) return;
+            
+            // 重置状态
+            isSpinning = true;
+            isFinished = false;
+            resultText.classList.remove('show'); // 隐藏结果
+            pointerBox.classList.remove('paused'); // 移除暂停状态
+            
+            // 核心：添加 rigged 类
+            // 这一步会瞬间完成以下操作：
+            // 1. Box 移动到指针尖端位置
+            // 2. 指针 Body 向左平移回缩
+            // 3. 旋转轴从左变右
+            // 4. 开始旋转动画
+            // 由于数学计算精准，视觉上指针不会发生跳动
+            pointerBox.classList.add('rigged');
+        }
+
+        function stopSpin() {
+            if (!isSpinning || isFinished) return;
+            
+            // 停止逻辑
+            isFinished = true;
+            isSpinning = false;
+
+            // 1. 冻结动画：让指针停在当前的奇葩角度，不回正
+            pointerBox.classList.add('paused');
+            
+            // 2. 显示结果
+            resultText.classList.add('show');
+        }
+    </script>
+</body>
+</html>
